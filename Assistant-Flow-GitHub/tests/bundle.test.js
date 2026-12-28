@@ -12,7 +12,7 @@ class MockSetting {}
 test('built Obsidian entry exports a plugin class and a default export', () => {
   const originalLoad = Module._load;
   Module._load = function (name, parent, isMain) {
-    if (name === 'obsidian') return {Plugin:MockPlugin, ItemView:MockView, PluginSettingTab:MockTab, Setting:MockSetting, Notice:class{}};
+    if (name === 'obsidian') return {Plugin:MockPlugin, ItemView:MockView, PluginSettingTab:MockTab, Setting:MockSetting, Notice:class{}, TFile:class{}};
     return originalLoad.apply(this, arguments);
   };
   try {

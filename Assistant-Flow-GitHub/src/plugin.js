@@ -1,6 +1,6 @@
 'use strict';
 
-const { Plugin, ItemView, PluginSettingTab, Setting, Notice } = require('obsidian');
+const { Plugin, ItemView, PluginSettingTab, Setting, Notice, TFile } = require('obsidian');
 const { analyzeVault } = require('./analysis');
 
 const VIEW_TYPE = 'assistant-flow-dashboard';
@@ -153,8 +153,21 @@ class AssistantFlowView extends ItemView {
         if (note.completed + note.pending) {
           element('span', '', right, `✓ ${note.completed}   ○ ${note.pending}`);
         }
-        button.addEventListener('click', () => {
-          void this.app.workspace.openLinkText(note.path, '', true);
+        button.addEventListener('click', async () => {
+          try {
+            const file = this.app.vault.getAbstractFileByPath(note.path);
+            if (!(file instanceof TFile) || file.extension.toLowerCase() !== 'md') {
+              new Notice('Assistant Flow: заметка удалена или перемещена. Список обновлён.');
+              await this.render();
+              return;
+            }
+            // openLinkText can create missing notes. Opening the existing TFile
+            // directly keeps navigation read-only, including paths containing #.
+            await this.app.workspace.getLeaf('tab').openFile(file);
+          } catch (error) {
+            console.error('[Assistant Flow] Unable to open note', error);
+            new Notice('Assistant Flow: не удалось открыть заметку. Обновите список.');
+          }
         });
       }
       if (stats.notes.length > 12) element('p', 'af-muted', recent, `Показаны 12 из ${stats.notes.length} заметок.`);
@@ -264,18 +277,27 @@ class AssistantFlowSettingTab extends PluginSettingTab {
 
 class AssistantFlowPlugin extends Plugin {
   async onload() {
-    const saved = (await this.loadData()) || {};
-    this.settings = { ...DEFAULT_SETTINGS, ...saved };
-    if (![7, 30].includes(this.settings.days)) this.settings.days = 7;
+    this.unloaded = false;
+    this.activationPromise = null;
+    let saved = null;
+    try {
+      saved = await this.loadData();
+    } catch (error) {
+      console.error('[Assistant Flow] Unable to read settings', error);
+      new Notice('Assistant Flow: настройки не прочитаны, выбран период 7 дней.');
+    }
+    this.settings = { days: saved && [7, 30].includes(saved.days) ? saved.days : DEFAULT_SETTINGS.days };
+    if (this.unloaded) return;
 
     this.registerView(VIEW_TYPE, leaf => new AssistantFlowView(leaf, this));
-    this.addRibbonIcon('bar-chart-3', 'Открыть Assistant Flow', () => { void this.activateDashboard(); });
-    this.addCommand({ id: 'open-dashboard', name: 'Открыть панель аналитики', callback: () => { void this.activateDashboard(); } });
+    this.addRibbonIcon('bar-chart-3', 'Открыть Assistant Flow', () => { void this.openDashboardSafely(); });
+    this.addCommand({ id: 'open-dashboard', name: 'Открыть панель аналитики', callback: () => { void this.openDashboardSafely(); } });
     this.addCommand({ id: 'refresh-dashboard', name: 'Обновить аналитику', callback: () => { void this.refreshDashboard(); } });
     this.addSettingTab(new AssistantFlowSettingTab(this.app, this));
 
     this.refreshTimer = null;
     const scheduleRefresh = () => {
+      if (this.unloaded) return;
       if (this.refreshTimer) clearTimeout(this.refreshTimer);
       this.refreshTimer = setTimeout(() => { this.refreshTimer = null; void this.refreshDashboard(); }, 1200);
     };
@@ -285,33 +307,66 @@ class AssistantFlowPlugin extends Plugin {
     this.registerEvent(this.app.vault.on('rename', scheduleRefresh));
 
     this.app.workspace.onLayoutReady(() => {
-      void this.activateDashboard().catch(error => {
-        console.error('[Assistant Flow] Unable to open dashboard', error);
-        new Notice('Assistant Flow: не удалось открыть панель');
-      });
+      if (!this.unloaded) void this.openDashboardSafely();
     });
   }
 
-  async saveSettings() { await this.saveData(this.settings); }
+  async saveSettings() {
+    try {
+      await this.saveData(this.settings);
+      return true;
+    } catch (error) {
+      console.error('[Assistant Flow] Unable to save settings', error);
+      new Notice('Assistant Flow: период изменён, но не сохранён. Проверьте доступ к папке хранилища.');
+      return false;
+    }
+  }
+
+  async openDashboardSafely() {
+    try {
+      await this.activateDashboard();
+    } catch (error) {
+      console.error('[Assistant Flow] Unable to open dashboard', error);
+      new Notice('Assistant Flow: не удалось открыть панель');
+    }
+  }
 
   async activateDashboard() {
+    if (this.unloaded) return;
+    if (this.activationPromise) return this.activationPromise;
+    this.activationPromise = this.openDashboard();
+    try {
+      await this.activationPromise;
+    } finally {
+      this.activationPromise = null;
+    }
+  }
+
+  async openDashboard() {
     const workspace = this.app.workspace;
     let leaf = workspace.getLeavesOfType(VIEW_TYPE)[0];
     if (!leaf) {
       leaf = workspace.getLeaf('tab');
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
     }
+    if (this.unloaded) {
+      workspace.detachLeavesOfType(VIEW_TYPE);
+      return;
+    }
     await workspace.revealLeaf(leaf);
   }
 
   async refreshDashboard() {
+    if (this.unloaded) return;
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
       if (leaf.view instanceof AssistantFlowView) await leaf.view.render();
     }
   }
 
   onunload() {
+    this.unloaded = true;
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    this.refreshTimer = null;
     this.app.workspace.detachLeavesOfType(VIEW_TYPE);
   }
 }

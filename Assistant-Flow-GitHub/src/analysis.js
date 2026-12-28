@@ -32,7 +32,7 @@ function extractYamlTags(frontmatter) {
   for (let i = 0; i < lines.length; i++) {
     const match = /^tags\s*:\s*(.*)$/iu.exec(lines[i]);
     if (!match) continue;
-    const raw = match[1].trim();
+    const raw = stripYamlComment(match[1]).trim();
     if (raw) {
       if (raw.startsWith('[') && raw.endsWith(']')) {
         tags.push(...raw.slice(1, -1).split(','));
@@ -41,9 +41,11 @@ function extractYamlTags(frontmatter) {
       }
     } else {
       for (let j = i + 1; j < lines.length; j++) {
-        const item = /^\s+-\s+(.+)$/u.exec(lines[j]);
+        if (/^\s*(?:#.*)?$/u.test(lines[j])) continue;
+        // YAML permits a sequence directly beneath its key without indentation.
+        const item = /^[ \t]*-[ \t]+(.+)$/u.exec(lines[j]);
         if (!item) break;
-        tags.push(item[1]);
+        tags.push(stripYamlComment(item[1]));
       }
     }
     break;
@@ -51,21 +53,95 @@ function extractYamlTags(frontmatter) {
   return tags;
 }
 
+function stripYamlComment(value) {
+  let quote = '';
+  let brackets = 0;
+  for (let i = 0; i < value.length; i++) {
+    const char = value[i];
+    if (quote) {
+      if (char === quote && value[i - 1] !== '\\') quote = '';
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === '[') {
+      brackets++;
+    } else if (char === ']') {
+      brackets = Math.max(0, brackets - 1);
+    } else if (char === '#' && !brackets && i > 0 && /\s/u.test(value[i - 1])) {
+      return value.slice(0, i);
+    }
+  }
+  return value;
+}
+
 function normalizeTag(raw) {
-  return String(raw).trim().replace(/^['"#]+|['"]+$/gu, '').toLowerCase();
+  const value = String(raw).trim().replace(/^['"#]+|['"]+$/gu, '').toLowerCase();
+  // Obsidian tags may not contain spaces and cannot consist only of numbers.
+  return value && !/\s/u.test(value) && !/^\p{N}+$/u.test(value) ? value : '';
 }
 
 function withoutCodeAndComments(input) {
-  return input
-    .replace(/<!--[\s\S]*?-->/gu, ' ')
-    .replace(/^\s*(`{3,}|~{3,})[^\r\n]*(?:\r?\n)[\s\S]*?^\s*\1[^\r\n]*(?:\r?\n|$)/gmu, '\n')
-    .replace(/`[^`\r\n]*`/gu, ' ');
+  let fence = null;
+  // Recognize fences, comments and inline code in source order. Delimiters in
+  // one hidden region must not affect the surrounding visible text.
+  let clean = '';
+  for (let i = 0; i < input.length;) {
+    if (i === 0 || input[i - 1] === '\n') {
+      const newline = input.indexOf('\n', i);
+      const endOfLine = newline < 0 ? input.length : newline;
+      const blockLine = input.slice(i, endOfLine).replace(/\r$/u, '').replace(/^(?:[ \t]*>[ \t]?)+/u, '');
+      const opening = /^\s*(`{3,}|~{3,})(.*)$/u.exec(blockLine);
+      if (fence) {
+        const closing = /^\s*(`+|~+)[ \t]*$/u.exec(blockLine);
+        if (closing && closing[1][0] === fence.char && closing[1].length >= fence.length) fence = null;
+        clean += '\n';
+        i = newline < 0 ? input.length : newline + 1;
+        continue;
+      }
+      if (opening && !(opening[1][0] === '`' && opening[2].includes('`'))) {
+        fence = { char: opening[1][0], length: opening[1].length };
+        clean += '\n';
+        i = newline < 0 ? input.length : newline + 1;
+        continue;
+      }
+    }
+    let slashes = 0;
+    for (let p = i - 1; p >= 0 && input[p] === '\\'; p--) slashes++;
+    if (slashes % 2) { clean += input[i++]; continue; }
+    let end = -1;
+    if (input.startsWith('<!--', i)) {
+      const close = input.indexOf('-->', i + 4);
+      end = close < 0 ? input.length : close + 3;
+    } else if (input.startsWith('%%', i)) {
+      const close = input.indexOf('%%', i + 2);
+      end = close < 0 ? input.length : close + 2;
+    } else if (input[i] === '`') {
+      let length = 1;
+      while (input[i + length] === '`') length++;
+      const candidates = /`+|\r?\n[ \t]*\r?\n/gu;
+      candidates.lastIndex = i + length;
+      let match;
+      while ((match = candidates.exec(input))) {
+        if (match[0][0] !== '`') break;
+        if (match[0].length === length) { end = match.index + length; break; }
+      }
+      if (end < 0) { clean += input.slice(i, i + length); i += length; continue; }
+    }
+    if (end >= 0) {
+      // A non-whitespace placeholder avoids turning text after inline code
+      // into a list item that did not start a list in the original Markdown.
+      clean += input.slice(i, end).replace(/[^\n]/gu, '\uFFFC');
+      i = end;
+    } else {
+      clean += input[i++];
+    }
+  }
+  return clean;
 }
 
 function parseNote(source) {
   const { frontmatter, body } = splitFrontmatter(String(source));
   const cleanCode = withoutCodeAndComments(body);
-  const taskMatches = [...cleanCode.matchAll(/^\s*[-*+]\s+\[([ xX])\](?=\s|$)[^\r\n]*/gmu)];
+  const taskMatches = [...cleanCode.matchAll(/^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+\[([ xX])\](?=[ \t]|$)[^\r\n]*/gmu)];
   let completed = 0;
   let pending = 0;
   for (const match of taskMatches) {
@@ -75,14 +151,17 @@ function parseNote(source) {
 
   const tags = new Set(extractYamlTags(frontmatter).map(normalizeTag).filter(Boolean));
   const inlineTagRegex = /(^|[\s([\{])#([\p{L}\p{N}_/-]+)/gmu;
-  for (const match of cleanCode.matchAll(inlineTagRegex)) tags.add(normalizeTag(match[2]));
+  for (const match of cleanCode.matchAll(inlineTagRegex)) {
+    const tag = normalizeTag(match[2]);
+    if (tag) tags.add(tag);
+  }
 
   const plain = cleanCode
     .replace(/!?\[\[([^\]]+)\]\]/gu, (_all, text) => text.split('|').pop())
     .replace(/!\[[^\]]*\]\([^)]+\)/gu, ' ')
     .replace(/\[([^\]]+)\]\([^)]+\)/gu, '$1')
     .replace(/https?:\/\/\S+/giu, ' ')
-    .replace(/(^|\s)#[\p{L}\p{N}_/-]+/gmu, ' ')
+    .replace(/(^|[\s([\{])#[\p{L}\p{N}_/-]+/gmu, '$1')
     .replace(/<[^>]+>/gu, ' ');
 
   const words = new Map();
@@ -110,7 +189,8 @@ async function analyzeVault(vault, days = 7, now = Date.now()) {
   const from = dateStart(now, days);
   const files = vault.getMarkdownFiles()
     .filter(file => file && file.stat && Number.isFinite(file.stat.mtime) && file.stat.mtime >= from && file.stat.mtime <= now)
-    .sort((a, b) => b.stat.mtime - a.stat.mtime || a.path.localeCompare(b.path));
+    .sort((a, b) => b.stat.mtime - a.stat.mtime || a.path.localeCompare(b.path))
+    .map(file => ({ file, path: file.path, basename: file.basename, modified: file.stat.mtime }));
 
   const notes = new Array(files.length);
   let next = 0;
@@ -119,12 +199,12 @@ async function analyzeVault(vault, days = 7, now = Date.now()) {
     while (true) {
       const idx = next++;
       if (idx >= files.length) return;
-      const file = files[idx];
+      const snapshot = files[idx];
       try {
-        const content = await vault.cachedRead(file);
-        notes[idx] = { path: file.path, basename: file.basename, modified: file.stat.mtime, ...parseNote(content) };
+        const content = await vault.cachedRead(snapshot.file);
+        notes[idx] = { path: snapshot.path, basename: snapshot.basename, modified: snapshot.modified, ...parseNote(content) };
       } catch (error) {
-        errors.push(file.path);
+        errors.push(snapshot.path);
       }
     }
   }

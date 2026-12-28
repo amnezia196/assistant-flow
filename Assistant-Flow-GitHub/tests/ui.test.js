@@ -21,20 +21,27 @@ class PluginBase {}
 class ItemViewBase { constructor(leaf) { this.app = leaf.app; this.contentEl = new E('div'); } }
 class TabBase {}
 class SettingBase {}
+class FileBase {}
 
 test('full dashboard renders two Markdown notes with mock Obsidian API', async () => {
   const originalLoad = Module._load;
   const oldDocument = global.document;
   global.document = { createElement: tag => new E(tag) };
   Module._load = function (name, parent, isMain) {
-    if (name === 'obsidian') return { Plugin:PluginBase, ItemView:ItemViewBase, PluginSettingTab:TabBase, Setting:SettingBase, Notice:class{} };
+    if (name === 'obsidian') return { Plugin:PluginBase, ItemView:ItemViewBase, PluginSettingTab:TabBase, Setting:SettingBase, Notice:class{}, TFile:FileBase };
     return originalLoad.apply(this, arguments);
   };
   try {
     const Plugin = require(path.resolve(__dirname, '..', 'dist', 'assistant-flow', 'main.js'));
     const now = Date.now();
-    const notes = [{ path:'one.md', basename:'one', stat:{ mtime: now } }, { path:'two.md', basename:'two', stat:{ mtime: now } }];
-    const app = { vault: { getMarkdownFiles: () => notes, cachedRead: async file => file.path === 'one.md' ? '#сетевые\n- [x] Учить' : '#сетевые\n- [ ] Проверить' } };
+    const notes = [{ path:'one.md', basename:'one', stat:{ mtime: now } }, { path:'two.md', basename:'two', stat:{ mtime: now } }]
+      .map(note => Object.assign(new FileBase(), { extension: 'md' }, note));
+    const openedFiles = [];
+    const app = { vault: {
+      getMarkdownFiles: () => notes,
+      getAbstractFileByPath: filePath => notes.find(note => note.path === filePath) || null,
+      cachedRead: async file => file.path === 'one.md' ? '#сетевые\n- [x] Учить' : '#сетевые\n- [ ] Проверить',
+    } };
     const plugin = new Plugin();
     plugin.app = app;
     plugin.settings = { days:7 };
@@ -49,7 +56,11 @@ test('full dashboard renders two Markdown notes with mock Obsidian API', async (
     plugin.addSettingTab = () => {};
     plugin.registerEvent = () => {};
     app.vault.on = () => ({});
-    app.workspace = { onLayoutReady: () => {}, getLeavesOfType: () => [], getLeaf: () => ({}), revealLeaf: async () => {}, detachLeavesOfType: () => {} };
+    app.workspace = {
+      onLayoutReady: () => {}, getLeavesOfType: () => [],
+      getLeaf: () => ({ openFile: async file => { openedFiles.push(file); } }),
+      revealLeaf: async () => {}, detachLeavesOfType: () => {},
+    };
     await plugin.onload();
     assert.equal(typeof factory, 'function');
     const dashboard = factory({ app });
@@ -60,6 +71,8 @@ test('full dashboard renders two Markdown notes with mock Obsidian API', async (
     assert.ok(label, 'header renders');
     assert.ok(number, 'both notes counted');
     assert.ok(task, 'task chart renders');
+    await dashboard.contentEl.find(node => node.className === 'af-note').event_click();
+    assert.equal(openedFiles[0], notes[0], 'opens the existing file object without creating notes');
   } finally {
     Module._load = originalLoad;
     global.document = oldDocument;

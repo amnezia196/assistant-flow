@@ -1,5 +1,5 @@
 'use strict';
-// Assistant Flow v0.2.0 — generated from src/. No external dependencies.
+// Assistant Flow v0.2.1 — generated from src/. No external dependencies.
 const __modules = {
   './analysis': function(module, exports, require) {
 'use strict';
@@ -36,7 +36,7 @@ function extractYamlTags(frontmatter) {
   for (let i = 0; i < lines.length; i++) {
     const match = /^tags\s*:\s*(.*)$/iu.exec(lines[i]);
     if (!match) continue;
-    const raw = match[1].trim();
+    const raw = stripYamlComment(match[1]).trim();
     if (raw) {
       if (raw.startsWith('[') && raw.endsWith(']')) {
         tags.push(...raw.slice(1, -1).split(','));
@@ -45,9 +45,11 @@ function extractYamlTags(frontmatter) {
       }
     } else {
       for (let j = i + 1; j < lines.length; j++) {
-        const item = /^\s+-\s+(.+)$/u.exec(lines[j]);
+        if (/^\s*(?:#.*)?$/u.test(lines[j])) continue;
+        // YAML permits a sequence directly beneath its key without indentation.
+        const item = /^[ \t]*-[ \t]+(.+)$/u.exec(lines[j]);
         if (!item) break;
-        tags.push(item[1]);
+        tags.push(stripYamlComment(item[1]));
       }
     }
     break;
@@ -55,21 +57,95 @@ function extractYamlTags(frontmatter) {
   return tags;
 }
 
+function stripYamlComment(value) {
+  let quote = '';
+  let brackets = 0;
+  for (let i = 0; i < value.length; i++) {
+    const char = value[i];
+    if (quote) {
+      if (char === quote && value[i - 1] !== '\\') quote = '';
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === '[') {
+      brackets++;
+    } else if (char === ']') {
+      brackets = Math.max(0, brackets - 1);
+    } else if (char === '#' && !brackets && i > 0 && /\s/u.test(value[i - 1])) {
+      return value.slice(0, i);
+    }
+  }
+  return value;
+}
+
 function normalizeTag(raw) {
-  return String(raw).trim().replace(/^['"#]+|['"]+$/gu, '').toLowerCase();
+  const value = String(raw).trim().replace(/^['"#]+|['"]+$/gu, '').toLowerCase();
+  // Obsidian tags may not contain spaces and cannot consist only of numbers.
+  return value && !/\s/u.test(value) && !/^\p{N}+$/u.test(value) ? value : '';
 }
 
 function withoutCodeAndComments(input) {
-  return input
-    .replace(/<!--[\s\S]*?-->/gu, ' ')
-    .replace(/^\s*(`{3,}|~{3,})[^\r\n]*(?:\r?\n)[\s\S]*?^\s*\1[^\r\n]*(?:\r?\n|$)/gmu, '\n')
-    .replace(/`[^`\r\n]*`/gu, ' ');
+  let fence = null;
+  // Recognize fences, comments and inline code in source order. Delimiters in
+  // one hidden region must not affect the surrounding visible text.
+  let clean = '';
+  for (let i = 0; i < input.length;) {
+    if (i === 0 || input[i - 1] === '\n') {
+      const newline = input.indexOf('\n', i);
+      const endOfLine = newline < 0 ? input.length : newline;
+      const blockLine = input.slice(i, endOfLine).replace(/\r$/u, '').replace(/^(?:[ \t]*>[ \t]?)+/u, '');
+      const opening = /^\s*(`{3,}|~{3,})(.*)$/u.exec(blockLine);
+      if (fence) {
+        const closing = /^\s*(`+|~+)[ \t]*$/u.exec(blockLine);
+        if (closing && closing[1][0] === fence.char && closing[1].length >= fence.length) fence = null;
+        clean += '\n';
+        i = newline < 0 ? input.length : newline + 1;
+        continue;
+      }
+      if (opening && !(opening[1][0] === '`' && opening[2].includes('`'))) {
+        fence = { char: opening[1][0], length: opening[1].length };
+        clean += '\n';
+        i = newline < 0 ? input.length : newline + 1;
+        continue;
+      }
+    }
+    let slashes = 0;
+    for (let p = i - 1; p >= 0 && input[p] === '\\'; p--) slashes++;
+    if (slashes % 2) { clean += input[i++]; continue; }
+    let end = -1;
+    if (input.startsWith('<!--', i)) {
+      const close = input.indexOf('-->', i + 4);
+      end = close < 0 ? input.length : close + 3;
+    } else if (input.startsWith('%%', i)) {
+      const close = input.indexOf('%%', i + 2);
+      end = close < 0 ? input.length : close + 2;
+    } else if (input[i] === '`') {
+      let length = 1;
+      while (input[i + length] === '`') length++;
+      const candidates = /`+|\r?\n[ \t]*\r?\n/gu;
+      candidates.lastIndex = i + length;
+      let match;
+      while ((match = candidates.exec(input))) {
+        if (match[0][0] !== '`') break;
+        if (match[0].length === length) { end = match.index + length; break; }
+      }
+      if (end < 0) { clean += input.slice(i, i + length); i += length; continue; }
+    }
+    if (end >= 0) {
+      // A non-whitespace placeholder avoids turning text after inline code
+      // into a list item that did not start a list in the original Markdown.
+      clean += input.slice(i, end).replace(/[^\n]/gu, '\uFFFC');
+      i = end;
+    } else {
+      clean += input[i++];
+    }
+  }
+  return clean;
 }
 
 function parseNote(source) {
   const { frontmatter, body } = splitFrontmatter(String(source));
   const cleanCode = withoutCodeAndComments(body);
-  const taskMatches = [...cleanCode.matchAll(/^\s*[-*+]\s+\[([ xX])\](?=\s|$)[^\r\n]*/gmu)];
+  const taskMatches = [...cleanCode.matchAll(/^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+\[([ xX])\](?=[ \t]|$)[^\r\n]*/gmu)];
   let completed = 0;
   let pending = 0;
   for (const match of taskMatches) {
@@ -79,14 +155,17 @@ function parseNote(source) {
 
   const tags = new Set(extractYamlTags(frontmatter).map(normalizeTag).filter(Boolean));
   const inlineTagRegex = /(^|[\s([\{])#([\p{L}\p{N}_/-]+)/gmu;
-  for (const match of cleanCode.matchAll(inlineTagRegex)) tags.add(normalizeTag(match[2]));
+  for (const match of cleanCode.matchAll(inlineTagRegex)) {
+    const tag = normalizeTag(match[2]);
+    if (tag) tags.add(tag);
+  }
 
   const plain = cleanCode
     .replace(/!?\[\[([^\]]+)\]\]/gu, (_all, text) => text.split('|').pop())
     .replace(/!\[[^\]]*\]\([^)]+\)/gu, ' ')
     .replace(/\[([^\]]+)\]\([^)]+\)/gu, '$1')
     .replace(/https?:\/\/\S+/giu, ' ')
-    .replace(/(^|\s)#[\p{L}\p{N}_/-]+/gmu, ' ')
+    .replace(/(^|[\s([\{])#[\p{L}\p{N}_/-]+/gmu, '$1')
     .replace(/<[^>]+>/gu, ' ');
 
   const words = new Map();
@@ -114,7 +193,8 @@ async function analyzeVault(vault, days = 7, now = Date.now()) {
   const from = dateStart(now, days);
   const files = vault.getMarkdownFiles()
     .filter(file => file && file.stat && Number.isFinite(file.stat.mtime) && file.stat.mtime >= from && file.stat.mtime <= now)
-    .sort((a, b) => b.stat.mtime - a.stat.mtime || a.path.localeCompare(b.path));
+    .sort((a, b) => b.stat.mtime - a.stat.mtime || a.path.localeCompare(b.path))
+    .map(file => ({ file, path: file.path, basename: file.basename, modified: file.stat.mtime }));
 
   const notes = new Array(files.length);
   let next = 0;
@@ -123,12 +203,12 @@ async function analyzeVault(vault, days = 7, now = Date.now()) {
     while (true) {
       const idx = next++;
       if (idx >= files.length) return;
-      const file = files[idx];
+      const snapshot = files[idx];
       try {
-        const content = await vault.cachedRead(file);
-        notes[idx] = { path: file.path, basename: file.basename, modified: file.stat.mtime, ...parseNote(content) };
+        const content = await vault.cachedRead(snapshot.file);
+        notes[idx] = { path: snapshot.path, basename: snapshot.basename, modified: snapshot.modified, ...parseNote(content) };
       } catch (error) {
-        errors.push(file.path);
+        errors.push(snapshot.path);
       }
     }
   }
@@ -179,7 +259,7 @@ module.exports = { analyzeVault, dateStart, localDateKey, parseNote, splitFrontm
   './plugin': function(module, exports, require) {
 'use strict';
 
-const { Plugin, ItemView, PluginSettingTab, Setting, Notice } = require('obsidian');
+const { Plugin, ItemView, PluginSettingTab, Setting, Notice, TFile } = require('obsidian');
 const { analyzeVault } = require('./analysis');
 
 const VIEW_TYPE = 'assistant-flow-dashboard';
@@ -332,8 +412,21 @@ class AssistantFlowView extends ItemView {
         if (note.completed + note.pending) {
           element('span', '', right, `✓ ${note.completed}   ○ ${note.pending}`);
         }
-        button.addEventListener('click', () => {
-          void this.app.workspace.openLinkText(note.path, '', true);
+        button.addEventListener('click', async () => {
+          try {
+            const file = this.app.vault.getAbstractFileByPath(note.path);
+            if (!(file instanceof TFile) || file.extension.toLowerCase() !== 'md') {
+              new Notice('Assistant Flow: заметка удалена или перемещена. Список обновлён.');
+              await this.render();
+              return;
+            }
+            // openLinkText can create missing notes. Opening the existing TFile
+            // directly keeps navigation read-only, including paths containing #.
+            await this.app.workspace.getLeaf('tab').openFile(file);
+          } catch (error) {
+            console.error('[Assistant Flow] Unable to open note', error);
+            new Notice('Assistant Flow: не удалось открыть заметку. Обновите список.');
+          }
         });
       }
       if (stats.notes.length > 12) element('p', 'af-muted', recent, `Показаны 12 из ${stats.notes.length} заметок.`);
@@ -443,18 +536,27 @@ class AssistantFlowSettingTab extends PluginSettingTab {
 
 class AssistantFlowPlugin extends Plugin {
   async onload() {
-    const saved = (await this.loadData()) || {};
-    this.settings = { ...DEFAULT_SETTINGS, ...saved };
-    if (![7, 30].includes(this.settings.days)) this.settings.days = 7;
+    this.unloaded = false;
+    this.activationPromise = null;
+    let saved = null;
+    try {
+      saved = await this.loadData();
+    } catch (error) {
+      console.error('[Assistant Flow] Unable to read settings', error);
+      new Notice('Assistant Flow: настройки не прочитаны, выбран период 7 дней.');
+    }
+    this.settings = { days: saved && [7, 30].includes(saved.days) ? saved.days : DEFAULT_SETTINGS.days };
+    if (this.unloaded) return;
 
     this.registerView(VIEW_TYPE, leaf => new AssistantFlowView(leaf, this));
-    this.addRibbonIcon('bar-chart-3', 'Открыть Assistant Flow', () => { void this.activateDashboard(); });
-    this.addCommand({ id: 'open-dashboard', name: 'Открыть панель аналитики', callback: () => { void this.activateDashboard(); } });
+    this.addRibbonIcon('bar-chart-3', 'Открыть Assistant Flow', () => { void this.openDashboardSafely(); });
+    this.addCommand({ id: 'open-dashboard', name: 'Открыть панель аналитики', callback: () => { void this.openDashboardSafely(); } });
     this.addCommand({ id: 'refresh-dashboard', name: 'Обновить аналитику', callback: () => { void this.refreshDashboard(); } });
     this.addSettingTab(new AssistantFlowSettingTab(this.app, this));
 
     this.refreshTimer = null;
     const scheduleRefresh = () => {
+      if (this.unloaded) return;
       if (this.refreshTimer) clearTimeout(this.refreshTimer);
       this.refreshTimer = setTimeout(() => { this.refreshTimer = null; void this.refreshDashboard(); }, 1200);
     };
@@ -464,33 +566,66 @@ class AssistantFlowPlugin extends Plugin {
     this.registerEvent(this.app.vault.on('rename', scheduleRefresh));
 
     this.app.workspace.onLayoutReady(() => {
-      void this.activateDashboard().catch(error => {
-        console.error('[Assistant Flow] Unable to open dashboard', error);
-        new Notice('Assistant Flow: не удалось открыть панель');
-      });
+      if (!this.unloaded) void this.openDashboardSafely();
     });
   }
 
-  async saveSettings() { await this.saveData(this.settings); }
+  async saveSettings() {
+    try {
+      await this.saveData(this.settings);
+      return true;
+    } catch (error) {
+      console.error('[Assistant Flow] Unable to save settings', error);
+      new Notice('Assistant Flow: период изменён, но не сохранён. Проверьте доступ к папке хранилища.');
+      return false;
+    }
+  }
+
+  async openDashboardSafely() {
+    try {
+      await this.activateDashboard();
+    } catch (error) {
+      console.error('[Assistant Flow] Unable to open dashboard', error);
+      new Notice('Assistant Flow: не удалось открыть панель');
+    }
+  }
 
   async activateDashboard() {
+    if (this.unloaded) return;
+    if (this.activationPromise) return this.activationPromise;
+    this.activationPromise = this.openDashboard();
+    try {
+      await this.activationPromise;
+    } finally {
+      this.activationPromise = null;
+    }
+  }
+
+  async openDashboard() {
     const workspace = this.app.workspace;
     let leaf = workspace.getLeavesOfType(VIEW_TYPE)[0];
     if (!leaf) {
       leaf = workspace.getLeaf('tab');
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
     }
+    if (this.unloaded) {
+      workspace.detachLeavesOfType(VIEW_TYPE);
+      return;
+    }
     await workspace.revealLeaf(leaf);
   }
 
   async refreshDashboard() {
+    if (this.unloaded) return;
     for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE)) {
       if (leaf.view instanceof AssistantFlowView) await leaf.view.render();
     }
   }
 
   onunload() {
+    this.unloaded = true;
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
+    this.refreshTimer = null;
     this.app.workspace.detachLeavesOfType(VIEW_TYPE);
   }
 }

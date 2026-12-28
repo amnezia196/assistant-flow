@@ -109,3 +109,79 @@ test('does not write Markdown data or call external network', async () => {
   const result = await analyzeVault(vault, 7, now);
   assert.equal(result.noteCount, 1);
 });
+
+test('ignores an unfinished code fence while a note is being edited', () => {
+  const result = parseNote('- [ ] Visible #real\n```markdown\n- [x] Hidden #fake\nHiddenKeyword');
+  assert.equal(result.pending, 1);
+  assert.equal(result.completed, 0);
+  assert.deepEqual(result.tags, ['real']);
+  assert.equal(result.words.has('hiddenkeyword'), false);
+});
+
+test('nested fence markers do not close a longer code block', () => {
+  const result = parseNote('````md\n```\n- [x] Hidden #fake\n```\n`````\n- [ ] Visible #real');
+  assert.equal(result.pending, 1);
+  assert.equal(result.completed, 0);
+  assert.deepEqual(result.tags, ['real']);
+});
+
+test('Obsidian comments are ignored without treating their code fences as live fences', () => {
+  const result = parseNote('%%\n```md\n- [x] Hidden #fake\n%%\n- [ ] Visible #real');
+  assert.equal(result.completed, 0);
+  assert.equal(result.pending, 1);
+  assert.deepEqual(result.tags, ['real']);
+});
+
+test('multiple backticks and literal comment markers inside inline code are ignored', () => {
+  const result = parseNote('``literal ` #fake %%`` #real\n- [ ] Visible');
+  assert.deepEqual(result.tags, ['real']);
+  assert.equal(result.pending, 1);
+  assert.equal(result.words.has('literal'), false);
+});
+
+test('an unfinished inline code span does not hide a different paragraph', () => {
+  const result = parseNote('An unfinished `example\n\n- [ ] Visible #real\n\nAnother `example`');
+  assert.equal(result.pending, 1);
+  assert.deepEqual(result.tags, ['real']);
+});
+
+test('tags in parentheses are not also counted as keywords', () => {
+  const result = parseNote('Текст (#маршрутизатор) маршрутизатор');
+  assert.deepEqual(result.tags, ['маршрутизатор']);
+  assert.equal(result.words.get('маршрутизатор'), 1);
+});
+
+test('removing inline code does not turn following text into a task list', () => {
+  const result = parseNote('`example` - [x] Not a task\n<!-- comment --> - [ ] Not a list\n- [ ] Real');
+  assert.equal(result.completed, 0);
+  assert.equal(result.pending, 1);
+});
+
+test('counts tasks in callouts and ordered lists', () => {
+  const result = parseNote('> [!todo]\n> - [x] Done\n> > - [ ] Nested\n1. [ ] First\n2) [X] Second');
+  assert.equal(result.completed, 2);
+  assert.equal(result.pending, 2);
+});
+
+test('reads unindented YAML tag lists and strips YAML comments', () => {
+  const result = parseNote('---\ntags:\n- Work # description\n- "#Проект"\n---\n#work #123 #y1984');
+  assert.deepEqual(result.tags.sort(), ['work', 'y1984', 'проект']);
+  const inline = parseNote('---\ntags: [work, other] # description\n---\nText');
+  assert.deepEqual(inline.tags, ['work', 'other']);
+});
+
+test('preserves the selected timestamp if a note is edited while its read is pending', async () => {
+  const now = new Date(2026, 11, 28, 12).getTime();
+  const selectedTime = new Date(2026, 11, 27, 8).getTime();
+  const file = { path: 'a.md', basename: 'a', stat: { mtime: selectedTime } };
+  const result = await analyzeVault({
+    getMarkdownFiles: () => [file],
+    cachedRead: async () => {
+      file.stat.mtime = new Date(2026, 11, 29, 8).getTime();
+      return '- [ ] Check';
+    },
+  }, 7, now);
+  assert.equal(result.notes[0].modified, selectedTime);
+  assert.equal(result.activity.length, 7);
+  assert.equal(result.activity.find(day => day.date === '2026-12-27').count, 1);
+});
