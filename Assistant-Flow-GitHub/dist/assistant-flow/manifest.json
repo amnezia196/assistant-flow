@@ -1,0 +1,9 @@
+{
+  "id": "assistant-flow",
+  "name": "Assistant Flow",
+  "version": "0.2.0",
+  "minAppVersion": "1.0.0",
+  "description": "Локальная аналитика изменённых Markdown-заметок: активность, теги, ключевые слова и задачи.",
+  "author": "Assistant Flow Project",
+  "isDesktopOnly": false
+}

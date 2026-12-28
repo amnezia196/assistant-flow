@@ -1,0 +1,66 @@
+/* Scoped Obsidian-native dashboard. No external fonts, images or network requests. */
+.assistant-flow-view { overflow-y: auto; background: var(--background-primary); }
+.assistant-flow-view .af-page { max-width: 1150px; margin: 0 auto; padding: 28px 26px 48px; color: var(--text-normal); }
+.assistant-flow-view .af-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; flex-wrap: wrap; margin-bottom: 26px; }
+.assistant-flow-view .af-eyebrow { font-size: 10px; font-weight: 800; letter-spacing: 1.5px; color: var(--interactive-accent); margin-bottom: 7px; }
+.assistant-flow-view .af-title { font-size: clamp(27px, 3vw, 38px); font-weight: 760; line-height: 1.2; letter-spacing: -1px; margin: 0 0 6px; }
+.assistant-flow-view .af-subtitle { color: var(--text-muted); font-size: 13px; margin: 0; }
+.assistant-flow-view .af-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.assistant-flow-view .af-period { display: flex; gap: 2px; background: var(--background-secondary); padding: 4px; border-radius: 11px; border: 1px solid var(--background-modifier-border); }
+.assistant-flow-view button.af-period-option { border: none; box-shadow: none; background: transparent; color: var(--text-muted); border-radius: 7px; min-height: 31px; padding: 0 12px; font-weight: 650; font-size: 12px; cursor: pointer; }
+.assistant-flow-view button.af-period-option.is-active { background: var(--background-primary); color: var(--text-normal); box-shadow: 0 1px 5px rgba(0,0,0,.1); }
+.assistant-flow-view button.af-refresh { min-height: 39px; padding: 0 14px; border-radius: 10px; font-size: 12px; font-weight: 650; }
+.assistant-flow-view .af-stat-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.assistant-flow-view .af-stat { border-radius: 15px; background: var(--background-secondary); padding: 18px; min-width: 0; border: 1px solid var(--background-modifier-border); }
+.assistant-flow-view .af-stat-label { font-size: 12px; color: var(--text-muted); font-weight: 600; }
+.assistant-flow-view .af-stat-value { font-size: clamp(26px, 3vw, 38px); line-height: 1.22; font-weight: 750; font-variant-numeric: tabular-nums; margin-top: 10px; }
+.assistant-flow-view .af-stat-note { font-size: 11px; color: var(--text-faint); margin-top: 6px; }
+.assistant-flow-view .af-dashboard-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; margin-bottom: 16px; align-items: stretch; }
+.assistant-flow-view .af-panel { background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: 16px; padding: 21px; min-width: 0; }
+.assistant-flow-view .af-panel-title { font-size: 16px; font-weight: 720; margin: 0 0 4px; letter-spacing: -.1px; }
+.assistant-flow-view .af-panel-subtitle { color: var(--text-muted); margin: 0 0 24px; font-size: 12px; }
+.assistant-flow-view .af-activity-chart { display: flex; align-items: flex-end; justify-content: space-between; gap: 3px; min-height: 168px; padding: 0 0 4px; }
+.assistant-flow-view .af-day { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+.assistant-flow-view .af-bar-count { height: 19px; font-size: 10px; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.assistant-flow-view .af-bar-track { width: 100%; max-width: 44px; height: 124px; display: flex; align-items: flex-end; }
+.assistant-flow-view .af-bar { width: 100%; border-radius: 5px 5px 2px 2px; background: var(--interactive-accent); min-height: 3px; opacity: .88; transition: height .2s ease; }
+.assistant-flow-view .af-bar.is-empty { background: var(--background-modifier-border); opacity: .8; }
+.assistant-flow-view .af-bar-label { height: 14px; margin-top: 7px; color: var(--text-faint); font-size: 9px; white-space: nowrap; }
+.assistant-flow-view .af-task-layout { min-height: 170px; display: flex; gap: 28px; align-items: center; justify-content: center; flex-wrap: wrap; }
+.assistant-flow-view .af-task-ring { --af-complete: 0%; display: flex; align-items: center; justify-content: center; position: relative; height: 138px; width: 138px; border-radius: 50%; flex: 0 0 auto; background: conic-gradient(var(--interactive-accent) var(--af-complete), var(--background-modifier-border) var(--af-complete) 100%); }
+.assistant-flow-view .af-task-ring::before { content: ''; position: absolute; border-radius: 50%; inset: 19px; background: var(--background-primary); }
+.assistant-flow-view .af-ring-number { position: relative; font-size: 29px; font-weight: 740; z-index: 1; }
+.assistant-flow-view .af-task-legend { display: grid; gap: 13px; min-width: 142px; }
+.assistant-flow-view .af-task-legend-row { display: flex; gap: 9px; align-items: center; font-size: 12px; }
+.assistant-flow-view .af-legend-dot { display: inline-block; height: 11px; width: 11px; border-radius: 3px; }
+.assistant-flow-view .af-legend-done { background: var(--interactive-accent); }
+.assistant-flow-view .af-legend-pending { background: var(--background-modifier-border); }
+.assistant-flow-view .af-tag-row { margin-bottom: 14px; }
+.assistant-flow-view .af-tag-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; margin-bottom: 5px; }
+.assistant-flow-view .af-tag-name { color: var(--text-normal); overflow-wrap: anywhere; }
+.assistant-flow-view .af-tag-count { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.assistant-flow-view .af-tag-track { height: 6px; border-radius: 99px; background: var(--background-secondary); overflow: hidden; }
+.assistant-flow-view .af-tag-fill { height: 100%; background: var(--interactive-accent); border-radius: 99px; }
+.assistant-flow-view .af-words { display: grid; gap: 9px; }
+.assistant-flow-view .af-word-chip { display: flex; gap: 12px; align-items: center; padding: 9px 12px; border: 1px solid var(--background-modifier-border); border-radius: 10px; background: var(--background-secondary); min-width: 0; }
+.assistant-flow-view .af-word-rank { color: var(--text-faint); font-size: 12px; width: 12px; }
+.assistant-flow-view .af-word-text { font-size: 13px; font-weight: 610; overflow-wrap: anywhere; flex: 1; min-width: 0; }
+.assistant-flow-view .af-word-count { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.assistant-flow-view .af-muted { font-size: 11px; color: var(--text-faint); margin: 14px 0 0; }
+.assistant-flow-view .af-wide-panel { margin-bottom: 16px; }
+.assistant-flow-view .af-insights { color: var(--text-normal); margin: 18px 0 0; padding-left: 22px; font-size: 13px; line-height: 1.8; }
+.assistant-flow-view .af-insights li + li { margin-top: 7px; }
+.assistant-flow-view .af-note-list { display: grid; gap: 0; }
+.assistant-flow-view button.af-note { display: flex; align-items: center; justify-content: space-between; gap: 15px; width: 100%; box-shadow: none; height: auto; text-align: left; background: transparent; border: none; border-bottom: 1px solid var(--background-modifier-border); padding: 13px 0; border-radius: 0; cursor: pointer; }
+.assistant-flow-view button.af-note:hover { background: var(--background-secondary); }
+.assistant-flow-view .af-note-main { display: grid; gap: 4px; min-width: 0; }
+.assistant-flow-view .af-note-title { color: var(--text-normal); font-size: 13px; font-weight: 650; }
+.assistant-flow-view .af-note-path { color: var(--text-faint); font-size: 11px; overflow-wrap: anywhere; }
+.assistant-flow-view .af-note-meta { display: grid; gap: 5px; justify-items: end; text-align: right; color: var(--text-muted); font-size: 11px; white-space: nowrap; }
+.assistant-flow-view .af-empty { color: var(--text-muted); margin: 24px 0; font-size: 13px; }
+.assistant-flow-view .af-status { margin: 18px 0; color: var(--text-muted); }
+.assistant-flow-view .af-error { color: var(--text-error); }
+.assistant-flow-view .af-footnote { color: var(--text-faint); font-size: 11px; margin: 24px 0 0; }
+.af-settings-note { font-size: 12px; color: var(--text-muted); }
+@media (max-width: 850px) { .assistant-flow-view .af-stat-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } .assistant-flow-view .af-dashboard-grid { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 440px) { .assistant-flow-view .af-page { padding: 18px 12px 28px; } .assistant-flow-view .af-stat { padding: 14px; } .assistant-flow-view .af-panel { padding: 15px; } .assistant-flow-view .af-actions { width: 100%; justify-content: space-between; } }
